@@ -12,6 +12,15 @@ namespace BarracudaXControl
         public bool LowBatteryNotificationsEnabled = true;
 
         [DataMember]
+        public bool AutoCheckUpdates = true;
+
+        [DataMember]
+        public string LastAutoCheckDay;
+
+        [DataMember]
+        public string SkippedRelease;
+
+        [DataMember]
         public bool UseNumberIcon = true;
 
         // 自动切换默认开启。后面的端点 ID 只保存一次连接会话的恢复现场，
@@ -45,6 +54,7 @@ namespace BarracudaXControl
             // DataContractJsonSerializer 反序列化时可能不调用构造函数；
             // 缺失字段必须回到产品默认值，而不是被当成 false。
             LowBatteryNotificationsEnabled = true;
+            AutoCheckUpdates = true;
             UseNumberIcon = true;
             AutoSwitchAudioDevice = true;
             AudioSwitchTargetEndpointId = string.Empty;
@@ -94,7 +104,7 @@ namespace BarracudaXControl
             }
         }
 
-        public void Save()
+        public bool Save()
         {
             string temporaryPath = SettingsPath + ".tmp";
             try
@@ -117,6 +127,7 @@ namespace BarracudaXControl
                 {
                     File.Move(temporaryPath, SettingsPath);
                 }
+                return true;
             }
             catch
             {
@@ -132,6 +143,7 @@ namespace BarracudaXControl
                 catch
                 {
                 }
+                return false;
             }
         }
 

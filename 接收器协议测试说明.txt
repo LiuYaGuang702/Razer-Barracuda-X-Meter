@@ -4,20 +4,21 @@
 用途：
 这个测试用于分析尚未确认协议的 Razer 接收器。
 已有两台 RC30-0380 实机报告，实际 PID 分别为 0550 和 054E，均兼容 0550 协议布局。
-v1.3.2 已修复 054E 的正式程序协议选择，用户已反馈测试版运行成功。
-它会读取 VID/PID、HID 报告长度，并尝试两个已经确认过的只读协议布局。
+PID 0536 走 Avnera Feature FF。正常显示时直接从托盘导出读数即可。
+如果一直看不到读数，再执行下面的诊断。诊断前请保存托盘读数，退出后记录会清空。
 
 测试步骤：
-1. 先把接收器插入电脑，并保持耳机开机。
+1. 将接收器直接插入电脑，打开耳机并切到 2.4G 模式，确认耳机已连上此接收器。
+   如果可以，先用这副耳机播放声音，然后保持耳机开机并连线直到报告生成。
 2. 如果 BarracudaMeter 已经在运行，请先从托盘右键菜单退出，避免抢占 HID 响应。
 3. 双击 Run-ReceiverProtocolTest.cmd。
-4. 等待窗口出现 Report saved，随后会自动打开报告。测试期间不要拔出接收器。
+4. 等待约 30 秒，直到窗口出现 Report saved，随后会自动打开报告。测试期间不要拔出接收器或关闭耳机。
 5. 把同目录下的 receiver-protocol-report.txt 发给项目维护者。
 
 安全说明：
 - CMD 入口使用纯英文 ASCII 和 Windows CRLF 换行；中文说明放在本文件，
   避免不同 Windows 代码页把中文脚本误解析成命令。脚本会等待 EXE 结束再检查报告。
-- 测试只执行 Remote Mode 和电量/连接寄存器读取，用于探测协议。
+- 0536 只执行连接与电池查询。其他接收器使用 PA 远端模式和寄存器读取。
 - 不执行配对、固件升级、音量修改或其他用户设置写入。
 - 报告只包含设备标识和 HID 原始字节，不包含 Windows 登录凭据。
 
@@ -25,8 +26,10 @@ v1.3.2 已修复 054E 的正式程序协议选择，用户已反馈测试版运�
 - APP_VERSION：生成报告的程序程序集版本，v1.3.2 对应 1.3.2.0。
 - RECEIVER_PID：接收器实际 USB PID，最重要。
 - INPUT_REPORT_LENGTH / OUTPUT_REPORT_LENGTH：HID 报告长度。
-- LAYOUT_0552_REG_21=SUCCESS:xx：0552 兼容布局读到了电量寄存器。
-- LAYOUT_0550_REG_21=SUCCESS:xx：0550 布局读到了电量寄存器。
+- LAYOUT_0552_ROUND_1_REG_21=SUCCESS:xx：0552 兼容布局读到了电量寄存器。
+- LAYOUT_0550_ROUND_1_REG_21=SUCCESS:xx：0550 布局读到了电量寄存器。
+- AVNERA_LINK / AVNERA_BATTERY_FRAME 指示 0536 的连接结果和电池响应是否有效。
+- BYTE14_RAW 为电量参考字段，VOLTAGE_MV 为毫伏数。
 - PASSIVE_XX_HEX：设备主动上报的原始 HID 输入帧，可用于分析新协议。
 - PROTOCOL_TEST=PASS 只表示报告成功生成，不代表协议已支持。
 

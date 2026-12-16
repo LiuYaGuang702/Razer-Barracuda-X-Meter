@@ -18,33 +18,62 @@ namespace BarracudaXControl
         private readonly BatteryMonitorService monitor;
         private readonly DispatcherTimer closeTimer;
         private bool reduceMotion;
+        private bool settingsOpen;
+        private readonly double preferredHeight;
+        private const double CompactHeader = 168;
+        private const double SmallHeader = 112;
+        private const double FooterAndBorder = 64;
+
+        // 浮窗外框一次定位，动画仅改变内部布局。底栏不会因反复移动原生窗口而抖动。
+        internal static readonly DependencyProperty RevealProgressProperty =
+            DependencyProperty.Register("RevealProgress", typeof(double), typeof(StatusFlyout),
+                new PropertyMetadata(0.0, delegate(DependencyObject obj, DependencyPropertyChangedEventArgs args)
+                {
+                    ((StatusFlyout)obj).LayoutDrawer((double)args.NewValue);
+                }));
 
         internal StatusFlyout(BatteryMonitorService monitor)
         {
             InitializeComponent();
+            preferredHeight = Height;
+            SettingsPanel.Height = preferredHeight - SmallHeader - FooterAndBorder;
             this.monitor = monitor;
             closeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(240) };
             closeTimer.Tick += delegate
             {
                 closeTimer.Stop();
-                Hide();
+                if (IsVisible) Hide();
             };
-            Loaded += delegate
+            Closed += delegate { closeTimer.Stop(); };
+            IsVisibleChanged += delegate
             {
-                reduceMotion = SystemParameters.MenuAnimation == false;
-                Surface.CornerRadius = new CornerRadius(ThemeHelper.IsWindows11 ? 8 : 2);
+                UpdateChargingAnimation();
+                if (!IsVisible) SetExpanded(false, false);
             };
-            Deactivated += delegate { closeTimer.Start(); };
+            Activated += delegate { closeTimer.Stop(); };
+            PreviewKeyDown += delegate(object sender, System.Windows.Input.KeyEventArgs e)
+            {
+                if (e.Key != System.Windows.Input.Key.Escape) return;
+                if (settingsOpen) SetExpanded(false);
+                else Hide();
+                e.Handled = true;
+            };
         }
 
-        internal void Present(MeterState state, System.Drawing.Point screenPoint)
+        internal void Present(MeterState state, System.Drawing.Point screenPoint, bool expanded = false)
         {
             closeTimer.Stop();
-            UpdateState(state);
+            reduceMotion = !SystemParameters.ClientAreaAnimation;
+            double workHeight = Forms.Screen.FromPoint(screenPoint).WorkingArea.Height / GetMonitorScale(screenPoint);
+            Height = Math.Min(preferredHeight, Math.Max(CompactHeader + FooterAndBorder, workHeight - 24));
+            SettingsPanel.Height = Height - SmallHeader - FooterAndBorder;
             PositionNearTaskbar(screenPoint);
+            UpdateState(state);
+            SetExpanded(expanded, false);
             Show();
             Activate();
 
+            BeginAnimation(OpacityProperty, null);
             if (reduceMotion)
             {
                 Opacity = 1;
@@ -57,68 +86,126 @@ namespace BarracudaXControl
 
         internal void UpdateState(MeterState state)
         {
-            bool available = state.BatteryAvailable && state.DisplayBatteryPercent >= 0;
-            ConnectionText.Text = state.HeadsetConnected
-                ? "2.4G 在线"
-                : state.ReceiverConnected ? "接收器已识别" : "未连接";
-            ConnectionDot.Opacity = state.HeadsetConnected ? 1 : state.ReceiverConnected ? 0.68 : 0.32;
-            PercentText.Text = available ? state.DisplayBatteryPercent.ToString() : "--";
-            EnergyLevel.Width = available ? 276 * state.DisplayBatteryPercent / 100.0 : 0;
-            ChargingText.Text = "充电中";
-            ChargingPanel.Visibility = state.ChargingStatus == ChargingStatus.Charging ? Visibility.Visible : Visibility.Collapsed;
-            StatusText.Text = !state.HeadsetConnected
-                ? state.ReceiverConnected ? "等待耳机" : "未连接"
-                : state.ChargingStatus == ChargingStatus.Charging ? "正在充电" : state.ChargingStatus == ChargingStatus.NotCharging ? "未充电" : "状态未知";
-            UpdatedText.Text = state.IsRefreshing
-                ? "正在刷新"
-                : state.LastSuccessfulUpdate == default(DateTime)
-                    ? "等待设备"
-                    : "更新于 " + state.LastSuccessfulUpdate.ToString("HH:mm");
-            ChargeScan.Visibility = state.ChargingStatus == ChargingStatus.Charging ? Visibility.Visible : Visibility.Collapsed;
-            if (state.ChargingStatus == ChargingStatus.Charging && !reduceMotion)
-            {
-                ChargeScan.Opacity = 0.72;
-                var animation = new ThicknessAnimation
-                {
-                    From = new Thickness(-24, 0, 0, 0),
-                    To = new Thickness(280, 0, 0, 0),
-                    Duration = TimeSpan.FromSeconds(2.4),
-                    RepeatBehavior = RepeatBehavior.Forever
-                };
-                ChargeScan.BeginAnimation(MarginProperty, animation);
-            }
-            else
-            {
-                ChargeScan.BeginAnimation(MarginProperty, null);
-                ChargeScan.Opacity = 0;
-            }
+            bool available = state.HasReading;
+            Reading.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+            Empty.Visibility = RetryText.Visibility = available ? Visibility.Collapsed : Visibility.Visible;
+            EmptyTitle.Text = state.MissingTitle;
+            EmptyHint.Text = state.MissingHint;
+            bool full = state.IsFull;
+            bool charging = state.HeadsetConnected && state.ChargingStatus == ChargingStatus.Charging && !full;
+            Badge.Visibility = state.HeadsetConnected ? Visibility.Visible : Visibility.Collapsed;
+            BadgeLabel.Text = charging || full ? state.ChargeLabel : "2.4G";
+            Badge.ToolTip = "2.4G · " + state.ChargeLabel;
+            WirelessIcon.Visibility = charging || full ? Visibility.Collapsed : Visibility.Visible;
+            PlugIcon.Visibility = charging || full ? Visibility.Visible : Visibility.Collapsed;
+            PercentText.Text = available ? state.DisplayBatteryPercent.ToString() : "";
+            FillScale.ScaleX = available ? state.DisplayBatteryPercent / 100.0 : 0;
+            bool low = available && !state.IsAvnera && state.DisplayBatteryPercent <= 20;
+            string accent = charging ? "MeterSuccessBrush" : low ? "MeterWarningBrush" : "MeterAccentBrush";
+            EnergyLevel.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, accent);
+            Bolt.Visibility = available && charging ? Visibility.Visible : Visibility.Collapsed;
+            FullMark.Visibility = full ? Visibility.Visible : Visibility.Collapsed;
+            UpdateChargingAnimation();
+            StatusText.Visibility = state.IsAvnera ? Visibility.Visible : Visibility.Collapsed;
+            StatusText.Text = state.IsAvnera ? state.LevelLabel : "";
+            UpdatedText.Text = !available ? "" : state.IsRefreshing ? "正在刷新…" :
+                state.AvneraSettling ? "正在确认电量档位" :
+                state.AvneraHolding ? "显示充电前的档位" :
+                state.LastSuccessfulUpdate == default(DateTime) ? "" :
+                "更新于 " + state.LastSuccessfulUpdate.ToString("HH:mm");
+            UpdatedText.Visibility = UpdatedText.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            RefreshButton.IsEnabled = !state.IsRefreshing;
+            RetryText.Text = state.IsRefreshing ? "检测中…" : "重新检测";
+            RefreshButton.ToolTip = state.IsAvnera && available
+                ? "立即刷新 · 上次更新 " + state.LastSuccessfulUpdate.ToString("HH:mm:ss") : "立即刷新";
         }
 
-        /// <summary>
-        /// 将实际WPF浮窗渲染到PNG，供离线UI自检使用。
-        /// 这不是另一套原型，而是正式控件本身的像素输出。
-        /// </summary>
+        private void UpdateChargingAnimation()
+        {
+            if (!IsVisible || reduceMotion || Bolt.Visibility != Visibility.Visible)
+                Bolt.BeginAnimation(OpacityProperty, null);
+            else if (!Bolt.HasAnimatedProperties)
+                Bolt.BeginAnimation(OpacityProperty, new DoubleAnimation(1, 0.55, TimeSpan.FromSeconds(1.1))
+                {
+                    AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever
+                });
+        }
+
+        private void Settings_Click(object sender, RoutedEventArgs e)
+        {
+            SetExpanded(!settingsOpen);
+        }
+
+        private void SetExpanded(bool expanded, bool animate = true)
+        {
+            settingsOpen = expanded;
+            if (expanded)
+            {
+                Options.RefreshStartup();
+                SettingsPanel.ScrollToTop();
+            }
+            else if (SettingsPanel.IsKeyboardFocusWithin)
+                SettingsButton.Focus();
+
+            SettingsButton.Content = expanded ? "\uE70E" : "\uE713";
+            SettingsButton.ToolTip = expanded ? "收起设置" : "展开设置";
+            System.Windows.Automation.AutomationProperties.SetName(SettingsButton, (string)SettingsButton.ToolTip);
+
+            double from = (double)GetValue(RevealProgressProperty);
+            double to = expanded ? 1.0 : 0.0;
+            // 保留正在播放的帧，允许中途反向。动画结束后使用目标基值。
+            if (!animate || !IsVisible || !SystemParameters.ClientAreaAnimation || Math.Abs(to - from) < 0.001)
+            {
+                SetValue(RevealProgressProperty, to);
+                BeginAnimation(RevealProgressProperty, null);
+                LayoutDrawer(to);
+                return;
+            }
+            double ms = (expanded ? 300 : 245) * Math.Sqrt(Math.Abs(to - from));
+            var slide = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(ms))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut },
+                FillBehavior = FillBehavior.Stop
+            };
+            BeginAnimation(RevealProgressProperty, slide, HandoffBehavior.SnapshotAndReplace);
+            SetValue(RevealProgressProperty, to);
+        }
+
+        private void LayoutDrawer(double progress)
+        {
+            // 设置从底部露出时，电量文本、进度条和状态始终在单独的上方区域。
+            Header.Height = CompactHeader + (SmallHeader - CompactHeader) * progress;
+            Artwork.Width = 138 - 54 * progress;
+            Reading.Width = Empty.Width = 188 + 42 * progress;
+            Artwork.Margin = new Thickness(10, 24 - 22 * progress, 12, 0);
+            NumberRow.Margin = new Thickness(-2, 6 - 9 * progress, 0, 8);
+            PercentText.FontSize = 48 - 14 * progress;
+            Reveal.Height = SettingsPanel.Height * progress;
+            SettingsPanel.Visibility =
+                progress > 0 ? Visibility.Visible : Visibility.Collapsed;
+            SettingsPanel.IsHitTestVisible = progress >= 1;
+            System.Windows.Input.KeyboardNavigation.SetTabNavigation(SettingsPanel,
+                progress >= 1 ? System.Windows.Input.KeyboardNavigationMode.Continue : System.Windows.Input.KeyboardNavigationMode.None);
+        }
+
         internal void RenderTestImage(string outputPath, MeterState state)
         {
-            ThemeHelper.Apply(System.Windows.Application.Current.Resources);
             UpdateState(state);
-            Width = 320;
-            Height = 218;
             Opacity = 1;
-            Surface.Width = 320;
-            Surface.Height = 218;
-            Surface.Measure(new Size(320, 218));
-            Surface.Arrange(new Rect(0, 0, 320, 218));
-            Surface.UpdateLayout();
+            RenderPanel(outputPath, Surface, (int)Width, (int)Math.Ceiling(Header.Height + Reveal.Height + FooterAndBorder));
+        }
 
-            var bitmap = new RenderTargetBitmap(320, 218, 96, 96, PixelFormats.Pbgra32);
-            bitmap.Render(Surface);
+        internal static void RenderPanel(string outputPath, FrameworkElement panel, int width, int height = 0)
+        {
+            panel.Measure(new Size(width, height > 0 ? height : double.PositiveInfinity));
+            if (height == 0) height = (int)Math.Ceiling(panel.DesiredSize.Height);
+            panel.Arrange(new Rect(0, 0, width, height));
+            panel.UpdateLayout();
+            var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(panel);
             var encoder = new PngBitmapEncoder();
             encoder.Frames.Add(BitmapFrame.Create(bitmap));
-            using (FileStream stream = File.Create(outputPath))
-            {
-                encoder.Save(stream);
-            }
+            using (FileStream stream = File.Create(outputPath)) encoder.Save(stream);
         }
 
         private void RefreshButton_Click(object sender, RoutedEventArgs e)

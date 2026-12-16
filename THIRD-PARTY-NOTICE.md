@@ -1,5 +1,12 @@
 # Third-Party Notice
 
+## Razer Barracuda X (2022) product image
+
+`UI/barracuda-x-2022.png` is the black headset image from the [Razer product page](https://www.razer.com/gaming-headsets/razer-barracuda-x/RZ04-04430100-R3U1).
+The [original PNG](https://medias-p1.phoenix.razer.com/sys-master-phoenix-images-container/h53/he5/9412836851742/barracuda-x-2022-2-500x500.png) is embedded in the executable for offline display.
+The image belongs to its respective rights holder and is excluded from the project's MIT license.
+Permission for public redistribution of the image has not been verified.
+
 ## AWToolLIB2.dll
 
 This repository contains `AWToolLIB2.dll` at the explicit request of the repository owner.

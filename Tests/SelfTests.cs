@@ -21,13 +21,22 @@ namespace BarracudaXControl
                 Test0550ReceiverReport();
                 TestProtocolSelection();
                 Test054EProtocolFallback();
+                TestAvnera();
+                TestUpdates();
                 TestConnectionFallback();
                 TestBatteryRefreshFallback();
+                using (var monitor = new BatteryMonitorService(delegate { return new HeadsetLinkSnapshot(); }, null))
+                {
+                    RefreshForTest(monitor, true);
+                    Assert(!monitor.RequestRefresh(true), "手动刷新必须节流");
+                    RefreshForTest(monitor);
+                }
                 TestExclusiveQuery();
                 TestListenerLifecycle();
                 TestChargingFrameParser();
                 TestBatterySmoother();
                 TestNotificationTracker();
+                TestChargeDisplay();
                 TestTrayIcon();
                 TestAutomaticAudioSwitching();
                 File.WriteAllText(outputPath, "SELF_TEST=PASS", Encoding.UTF8);
@@ -35,6 +44,99 @@ namespace BarracudaXControl
             catch (Exception ex)
             {
                 File.WriteAllText(outputPath, "SELF_TEST=FAIL\r\n" + ex, Encoding.UTF8);
+            }
+        }
+
+        // 用临时文件夹执行真实的 .lnk 读写，不改登录启动项和个人设置。
+        internal static void TestPreferences(string outputPath, StatusFlyout flyout, MeterState preview)
+        {
+            bool avnera = preview.IsAvnera;
+            string directory = Path.Combine(Path.GetTempPath(), "梭鱼 X " + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            string link = Path.Combine(directory, "BarracudaMeter.lnk");
+            var settings = new MeterSettings();
+            var startup = new LoginStartup(directory, typeof(App).Assembly.Location);
+            var options = flyout.Options;
+            options.StartupLink = startup;
+            options.ChangePreferences = delegate(bool low, bool audio, bool updates)
+            {
+                if (options.LowBattery.IsEnabled) settings.LowBatteryNotificationsEnabled = low;
+                settings.AutoSwitchAudioDevice = audio;
+                settings.AutoCheckUpdates = updates;
+            };
+            try
+            {
+                options.Sync(settings, avnera);
+                double compact = flyout.Header.Height;
+                int windows = System.Windows.Application.Current.Windows.Count;
+                flyout.SettingsButton.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                Assert(flyout.Header.Height < compact && flyout.SettingsPanel.Visibility == System.Windows.Visibility.Visible &&
+                    System.Windows.Application.Current.Windows.Count == windows, "设置应在当前浮窗内展开");
+                Assert(flyout.Reading.Visibility == (preview.HasReading ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed),
+                    "无读数时不应显示电量条");
+                Assert(options.Startup.IsChecked == false && options.LowBattery.IsEnabled != avnera, "默认开关状态错误");
+                flyout.RenderTestImage(Path.ChangeExtension(outputPath, "settings.png"), preview);
+                Assert(options.Updates.IsChecked == true, "自动检查应默认开启");
+                options.Updates.IsChecked = false;
+                options.Updates.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                Assert(!settings.AutoCheckUpdates, "自动检查无法关闭");
+                options.Updates.IsChecked = true;
+                options.Updates.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                Assert(settings.AutoCheckUpdates, "自动检查无法重新开启");
+                Assert(settings.LowBatteryNotificationsEnabled, "更新开关不得改变低电量提醒偏好");
+                // 验证过渡中的真实 WPF 布局，电量与设置项不能交叠。
+                for (int step = 0; step <= 20; step++)
+                {
+                    flyout.SetValue(StatusFlyout.RevealProgressProperty, step / 20.0);
+                    flyout.Surface.Measure(new System.Windows.Size(flyout.Width, flyout.Height));
+                    flyout.Surface.Arrange(new System.Windows.Rect(0, 0, flyout.Width, flyout.Height));
+                    flyout.Surface.UpdateLayout();
+                    double drawerTop = flyout.Reveal.TranslatePoint(new System.Windows.Point(), flyout.Surface).Y;
+                    if (flyout.Badge.Visibility == System.Windows.Visibility.Visible)
+                    {
+                        double right = flyout.Badge.TranslatePoint(
+                            new System.Windows.Point(flyout.Badge.ActualWidth, 0), flyout.TitleRow).X;
+                        Assert(right <= flyout.TitleRow.ActualWidth + 0.5, "状态胶囊右侧被裁切");
+                    }
+                    var label = preview.HasReading ? flyout.PercentText : flyout.EmptyHint;
+                    double top = label.TranslatePoint(new System.Windows.Point(), flyout.Surface).Y;
+                    Assert(top >= 0 && label.ActualHeight > 0 && top + label.ActualHeight <= drawerTop + 1,
+                        "过渡时电量或连接提示被遮挡");
+                    if (preview.HasReading)
+                    {
+                        double bar = flyout.BatteryTrack.TranslatePoint(new System.Windows.Point(), flyout.Surface).Y;
+                        Assert(bar + flyout.BatteryTrack.ActualHeight <= drawerTop + 1 &&
+                            flyout.PercentText.Text == preview.DisplayBatteryPercent.ToString(), "过渡时电量条或数字不完整");
+                    }
+                }
+                flyout.UpdateState(new MeterState());
+                Assert(flyout.PercentText.Text.Length == 0 && flyout.SettingsPanel.Visibility == System.Windows.Visibility.Visible,
+                    "断开后应清空电量并保留已展开的设置");
+                flyout.SettingsButton.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                Assert(flyout.Header.Height == compact && flyout.SettingsPanel.Visibility == System.Windows.Visibility.Collapsed, "设置未收起");
+                options.Sync(settings, false);
+                options.Audio.IsChecked = false;
+                options.Audio.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.CheckBox.ClickEvent));
+                Assert(!settings.AutoSwitchAudioDevice && settings.LowBatteryNotificationsEnabled, "音频开关未同步");
+                settings.LowBatteryNotificationsEnabled = false;
+                options.Sync(settings, false);
+                Assert(options.LowBattery.IsChecked == false, "通知开关未同步");
+                options.Startup.IsChecked = true;
+                options.Startup.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.CheckBox.ClickEvent));
+                Assert(startup.Read() == StartupState.Enabled, "启动快捷方式无效 " + options.ErrorText.Text);
+                var moved = new LoginStartup(directory, Path.Combine(directory, "另一个版本.exe"));
+                Assert(moved.Read() == StartupState.OtherLocation, "应检测到便携目录变化");
+                moved.Set(false);
+                Assert(!File.Exists(link), "关闭自启后仍有快捷方式");
+                File.WriteAllText(link, "unrelated");
+                bool blocked = false;
+                try { startup.Set(false); } catch (Exception) { blocked = true; }
+                Assert(blocked && File.ReadAllText(link) == "unrelated", "不应改动同名文件");
+            }
+            finally
+            {
+                File.Delete(link);
+                Directory.Delete(directory);
             }
         }
 
@@ -393,8 +495,9 @@ namespace BarracudaXControl
                                 }, out online);
                         });
                 },
-                delegate(ushort pid, out int percent)
+                delegate(ushort pid, out int percent, out byte[] avneraFrame)
                 {
+                    avneraFrame = null;
                     Assert(pid == 0x054E, "电量查询必须保留实际 PID，不能改成 0550");
                     return monitor.TryReadBatteryPercent(path, pid,
                         delegate(ReceiverProtocolLayout layout, out int value)
@@ -574,8 +677,9 @@ namespace BarracudaXControl
                                 return currentCase == 0 || currentCase == 2;
                             });
                     },
-                    delegate(ushort pid, out int percent)
+                    delegate(ushort pid, out int percent, out byte[] avneraFrame)
                     {
+                        avneraFrame = null;
                         batteryCalls++;
                         Assert(pid == 0x0550, "电量查询必须使用选中的实际 PID");
                         byte[] frame = new byte[64];
@@ -610,8 +714,9 @@ namespace BarracudaXControl
             bool firstRead = true;
             using (var service = new BatteryMonitorService(
                 delegate { return new HeadsetLinkSnapshot { ReceiverConnected = true, ReceiverProductId = 0x0550 }; },
-                delegate(ushort pid, out int percent)
+                delegate(ushort pid, out int percent, out byte[] avneraFrame)
                 {
+                    avneraFrame = null;
                     percent = firstRead ? 50 : -1;
                     return firstRead;
                 }))
@@ -624,8 +729,117 @@ namespace BarracudaXControl
             }
         }
 
+        private static void TestUpdates()
+        {
+            var serializer = new System.Runtime.Serialization.Json.DataContractJsonSerializer(typeof(MeterSettings));
+            MeterSettings options;
+            using (var old = new MemoryStream(Encoding.UTF8.GetBytes("{}")))
+                options = (MeterSettings)serializer.ReadObject(old);
+            var today = new DateTime(2026, 12, 16, 0, 0, 0);
+            Assert(options.AutoCheckUpdates && ReleaseChecker.BeginAutomaticCheck(options, today), "升级默认开启");
+            options.SkippedRelease = "99.0.0";
+            using (var saved = new MemoryStream())
+            {
+                serializer.WriteObject(saved, options);
+                saved.Position = 0;
+                options = (MeterSettings)serializer.ReadObject(saved);
+            }
+            Assert(!ReleaseChecker.BeginAutomaticCheck(options, today.AddHours(23)) &&
+                ReleaseChecker.BeginAutomaticCheck(options, today.AddDays(1)), "自动检查日期未持久化");
+            Assert(!ReleaseChecker.ShouldPrompt(options, "99.0.0", true) &&
+                ReleaseChecker.ShouldPrompt(options, "99.0.0", false) &&
+                ReleaseChecker.ShouldPrompt(options, "99.0.1", true) &&
+                !ReleaseChecker.ShouldPrompt(options, ReleaseChecker.Current.Split('-')[0], true),
+                "跳过版本或手动检查错误");
+            options.AutoCheckUpdates = false;
+            Assert(!ReleaseChecker.BeginAutomaticCheck(options, today.AddDays(2)) &&
+                !ReleaseChecker.ShouldPrompt(options, "99.0.1", true) &&
+                ReleaseChecker.ShouldPrompt(options, "99.0.1", false), "关闭自动检查未生效");
+            Assert(ReleaseChecker.IsNewer("1.4.0", "1.4.0-preview.9") &&
+                ReleaseChecker.IsNewer("1.10.0", "1.9.9") &&
+                !ReleaseChecker.IsNewer("1.4.0", "1.4.0") &&
+                !ReleaseChecker.IsNewer("1.3.2", "1.4.0-preview.9"), "版本比较错误");
+            string json = "{\"tag_name\":\"v1.4.0\",\"draft\":false,\"prerelease\":false}";
+            using (var data = new MemoryStream(Encoding.UTF8.GetBytes(json)))
+                Assert(ReleaseChecker.Parse(data) == "1.4.0", "版本解析错误");
+            foreach (string invalid in new[] { json.Replace("false", "true"), json.Replace("v1.4.0", "invalid") })
+            {
+                bool rejected = false;
+                try { using (var data = new MemoryStream(Encoding.UTF8.GetBytes(invalid))) ReleaseChecker.Parse(data); }
+                catch (InvalidDataException) { rejected = true; }
+                Assert(rejected, "不应采用无效版本或预发布");
+            }
+        }
+
+        // 回放 v4 实测前缀，再用模拟帧验证状态变化。
+        private static void TestAvnera()
+        {
+            var frame = new byte[64];
+            new byte[] { 0xFF, 0x0F, 5, 0xFE, 0x12, 4, 0x1F, 8, 5, 3, 5, 1, 0x0E, 0x48, 0x32 }.CopyTo(frame, 0);
+            int level, mv;
+            bool connected;
+            Assert(AvneraProtocol.TryBattery(frame, out level, out mv) && level == 50 && mv == 3656,
+                "v4 0536 样本读取失败");
+            Assert(!AvneraProtocol.TryLink(frame, out connected), "电池包不能作为连接包");
+            // 合成连接回包校验 01/03 分流，禁止离线继续采用旧电量。
+            var link = new byte[64];
+            new byte[] { 0xFF, 0x0F, 5, 0xFE, 0, 4, 0x0F, 5, 0x81, 0xAA, 0xC6, 1 }.CopyTo(link, 0);
+            Assert(!AvneraProtocol.TryBattery(link, out level, out mv), "连接包不得冒充电量");
+            bool dllCalled = false;
+            int calls = 0;
+            using (var service = new BatteryMonitorService(
+                delegate { return HeadsetConnectionProbe.Read(
+                    delegate { return new List<ushort> { 0x0536 }; },
+                    delegate { dllCalled = true; return null; },
+                    delegate(ushort pid, out bool online) { return AvneraProtocol.TryLink(link, out online); }); },
+                delegate(ushort pid, out int percent, out byte[] data)
+                {
+                    calls++;
+                    data = frame;
+                    int voltage;
+                    return AvneraProtocol.TryBattery(data, out percent, out voltage);
+                }))
+            {
+                MeterState sample = RefreshForTest(service);
+                Assert(!dllCalled && sample.IsAvnera && sample.BatteryAvailable && sample.DisplayBatteryPercent == 50 &&
+                    sample.Millivolts == 3656 && sample.ChargingStatus == ChargingStatus.NotCharging &&
+                    service.ExportSamples().Contains("3656 | 50 | FF-0F-05"), "0536 刷新或导出错误");
+                frame[14] = 40;
+                Assert(RefreshForTest(service).DisplayBatteryPercent == 40, "0536 应更新参考值");
+                frame[9] = 5; frame[10] = 3; frame[11] = 5; frame[14] = 80;
+                sample = RefreshForTest(service);
+                Assert(sample.AvneraHolding && sample.DisplayBatteryPercent == 40 && sample.RawBatteryPercent == 80 &&
+                    sample.ChargingStatus == ChargingStatus.Charging && !sample.IsFull, "充电时应保留原档位");
+                var cold = new MeterState { IsAvnera = true, HeadsetConnected = true };
+                DateTime now = DateTime.UtcNow;
+                AvneraProtocol.ApplyReading(cold, frame, now);
+                Assert(!cold.HasReading && cold.AvneraHolding, "充电中启动不能显示虚假电量");
+                frame[9] = 3; frame[10] = 5; frame[11] = 1;
+                AvneraProtocol.ApplyReading(cold, frame, now);
+                AvneraProtocol.ApplyReading(cold, frame, now.AddSeconds(89));
+                Assert(!cold.HasReading && cold.AvneraSettling, "拔线残留不能立即显示");
+                AvneraProtocol.ApplyReading(cold, frame, now.AddSeconds(90));
+                Assert(cold.HasReading && cold.DisplayBatteryPercent == 80 && !cold.AvneraHolding, "稳定的原生档位应恢复");
+                frame[11] = 0x77; frame[14] = 100;
+                AvneraProtocol.ApplyReading(cold, frame, now);
+                Assert(cold.ChargingStatus == ChargingStatus.Unknown && !cold.IsFull, "未知状态不得误报满电");
+                frame[1] = 1;
+                Assert(!RefreshForTest(service).BatteryAvailable, "FF 01 不得保留之前的电量");
+                frame[1] = 15;
+                link[11] = 3;
+                MeterState offline = RefreshForTest(service);
+                Assert(!offline.HeadsetConnected && !offline.BatteryAvailable && calls == 4, "0536 离线不能再查电量");
+            }
+            frame[14] = 101;
+            Assert(!AvneraProtocol.TryBattery(frame, out level, out mv), "百分比上限失效");
+            frame[14] = 0;
+            frame[12] = frame[13] = 0;
+            Assert(!AvneraProtocol.TryBattery(frame, out level, out mv) && level == -1, "零电压误报");
+            Assert(!AvneraProtocol.TryBattery(new byte[15], out level, out mv), "截断帧误报");
+        }
+
         /// <summary>等待真实 ThreadPool 刷新结束；事件完成后取状态，避免靠固定睡眠猜测。</summary>
-        private static MeterState RefreshForTest(BatteryMonitorService service)
+        private static MeterState RefreshForTest(BatteryMonitorService service, bool manual = false)
         {
             using (var completed = new ManualResetEvent(false))
             {
@@ -636,7 +850,7 @@ namespace BarracudaXControl
                 service.StateChanged += onState;
                 try
                 {
-                    Assert(service.RequestRefresh(false), "刷新未启动");
+                    Assert(service.RequestRefresh(manual), "刷新未启动");
                     Assert(completed.WaitOne(3000), "后台刷新超时");
                     return service.CurrentState;
                 }
@@ -781,6 +995,23 @@ namespace BarracudaXControl
             Assert(smoother.SampleCount == 0, "断线重置没有清空样本");
         }
 
+        private static void TestChargeDisplay()
+        {
+            var s = new MeterState { ReceiverConnected = true, HeadsetConnected = true,
+                BatteryAvailable = true, RawBatteryPercent = 100, DisplayBatteryPercent = 100 };
+            Assert(!s.IsFull, "仅有电量不能确认充满");
+            s.ChargingStatus = ChargingStatus.Charging;
+            Assert(s.IsFull && s.ChargeLabel == "已充满", "充满时应优先显示对勾");
+            s.SawCharging = true;
+            s.ChargingStatus = ChargingStatus.NotCharging;
+            Assert(s.IsFull, "满电停止充电后应保持充满状态");
+            s.RawBatteryPercent = 99;
+            Assert(!s.IsFull, "平滑值不得锁定满电");
+            s.RawBatteryPercent = 100;
+            s.IsAvnera = true;
+            Assert(!s.IsFull, "参考电量不能确认充满");
+        }
+
         private static void TestNotificationTracker()
         {
             var tracker = new NotificationTracker();
@@ -806,6 +1037,38 @@ namespace BarracudaXControl
                 DisplayBatteryPercent = 88,
                 ChargingStatus = ChargingStatus.Charging
             };
+            string folder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            try
+            {
+                File.WriteAllText(folder, "blocked");
+                var log = new SampleLog(folder);
+                var day = new DateTime(2026, 12, 15, 12, 0, 0);
+                log.Add(day, "retry");
+                File.Delete(folder);
+                Assert(log.WriteFailed, "未报告写盘失败");
+                for (int i = 0; i < 300; i++) log.Add(day.AddSeconds(i * 30), "sample-" + i);
+                log = new SampleLog(folder);
+                Assert(log.HasSamples, "重启后未发现历史");
+                log.Add(day.AddHours(5), "same-day");
+                log.Add(day.AddDays(1), "next-day");
+                using (var result = new StringWriter())
+                {
+                    new SampleLog(folder).Export(result);
+                    string data = result.ToString();
+                    Assert(Directory.GetFiles(folder).Length == 2 && data.Contains("retry") && data.Contains("sample-0") &&
+                        data.Contains("sample-299") && data.Contains("same-day") && data.Contains("next-day") &&
+                        data.Split(new[] { " | sample-" }, StringSplitOptions.None).Length == 301, "跨日读数异常");
+                }
+            }
+            finally
+            {
+                if (Directory.Exists(folder))
+                {
+                    foreach (string file in Directory.GetFiles(folder, "PID0536-*.txt")) File.Delete(file);
+                    Directory.Delete(folder);
+                }
+            }
+
             using (System.Drawing.Icon icon = TrayIconRenderer.Create(state))
             {
                 Assert(icon != null && icon.Width > 0 && icon.Height > 0, "托盘图标生成失败");
@@ -869,6 +1132,14 @@ namespace BarracudaXControl
             AutomaticAudioSwitchResult connected = switcher.Poll(true, settings);
             Assert(connected.OutputChanged, "耳机连接后没有切换音频输出");
             Assert(settings.AudioSwitchSessionActive, "自动切换没有保存恢复现场");
+            AssertAllAudioRoles(backend, "usb");
+
+            settings.AutoSwitchAudioDevice = false;
+            switcher.Poll(true, settings);
+            Assert(!settings.AudioSwitchSessionActive, "关闭开关后未清理音频会话");
+            AssertAllAudioRoles(backend, "speaker");
+            settings.AutoSwitchAudioDevice = true;
+            switcher.Poll(true, settings);
             AssertAllAudioRoles(backend, "usb");
 
             backend.SetEndpointActive("usb", false);

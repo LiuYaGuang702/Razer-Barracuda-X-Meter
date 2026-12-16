@@ -19,7 +19,7 @@ namespace BarracudaXControl
 
         public MeterNotificationKind Evaluate(MeterState state, bool lowBatteryEnabled)
         {
-            if (!state.HeadsetConnected)
+            if (!state.HeadsetConnected || state.IsAvnera)
             {
                 ResetConnection();
                 return MeterNotificationKind.None;
@@ -34,7 +34,7 @@ namespace BarracudaXControl
             }
             previousChargingStatus = state.ChargingStatus;
 
-            if (sawCharging && state.BatteryAvailable && state.RawBatteryPercent >= 100)
+            if (sawCharging && state.IsFull)
             {
                 if (!fullBatteryLatched)
                 {

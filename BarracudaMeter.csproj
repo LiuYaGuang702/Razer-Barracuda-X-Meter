@@ -49,10 +49,20 @@
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </ApplicationDefinition>
+    <Resource Include="UI\barracuda-x-2022.png" />
     <Page Include="UI\StatusFlyout.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </Page>
+    <Page Include="UI\Preferences.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
+    <Compile Include="UI\Preferences.xaml.cs">
+      <DependentUpon>Preferences.xaml</DependentUpon>
+    </Compile>
+    <Compile Include="Services\LoginStartup.cs" />
+    <Compile Include="Services\ReleaseChecker.cs" />
     <Compile Include="Application\AssemblyInfo.cs" />
     <Compile Include="Application\App.xaml.cs">
       <DependentUpon>App.xaml</DependentUpon>
@@ -64,6 +74,7 @@
     <Compile Include="Core\NotificationTracker.cs" />
     <Compile Include="Devices\HeadsetConnectionProbe.cs" />
     <Compile Include="Devices\NativeHidReceiverProbe.cs" />
+    <Compile Include="Services\SampleLog.cs" />
     <Compile Include="Services\BatteryMonitorService.cs" />
     <Compile Include="Services\WindowsAudioDeviceManager.cs" />
     <Compile Include="Tests\SelfTests.cs" />
@@ -73,6 +84,7 @@
     <Compile Include="UI\TrayIconRenderer.cs" />
     <Compile Include="UI\ThemeHelper.cs" />
     <Compile Include="Protocol\ChargingStatusMonitor.cs" />
+    <Compile Include="Protocol\AvneraProtocol.cs" />
     <Compile Include="Protocol\ReceiverProtocolSelector.cs" />
     <None Include="app.manifest" />
   </ItemGroup>

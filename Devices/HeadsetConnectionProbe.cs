@@ -54,7 +54,8 @@ namespace BarracudaXControl
                     }
                     try
                     {
-                        HeadsetLinkSnapshot dllResult = readDll(productId);
+                        // 0536 的官方查询走 Feature FF。跳过不支持该接口的 AW 初始化。
+                        HeadsetLinkSnapshot dllResult = productId == AvneraProtocol.ProductId ? null : readDll(productId);
                         if (dllResult != null && dllResult.ReceiverConnected &&
                             dllResult.HeadsetConnected)
                         {

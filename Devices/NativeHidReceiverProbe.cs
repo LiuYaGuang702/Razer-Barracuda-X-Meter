@@ -7,7 +7,7 @@ namespace BarracudaXControl
 {
     /// <summary>
     /// 使用 Windows 内置 HID/SetupAPI 只读枚举 Razer 2.4G 接收器。
-    /// 该类只打开 GenericRead 句柄读取静态属性，不发送任何 HID 输出报告。
+    /// 仅查询静态属性，0536 使用实测的零访问句柄。
     /// </summary>
     internal static class NativeHidReceiverProbe
     {
@@ -104,7 +104,7 @@ namespace BarracudaXControl
                 return false;
             }
 
-            using (SafeFileHandle handle = CreateFile(path, GenericRead,
+            using (SafeFileHandle handle = CreateFile(path, AvneraProtocol.IsReceiverPath(path) ? 0 : GenericRead,
                 FileShareRead | FileShareWrite, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero))
             {
                 if (handle == null || handle.IsInvalid)

@@ -1,68 +1,141 @@
 <Window x:Class="BarracudaXControl.StatusFlyout"
+        xmlns:local="clr-namespace:BarracudaXControl"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Width="320"
-        Height="218"
-        WindowStyle="None"
-        AllowsTransparency="True"
-        ShowInTaskbar="False"
-        ResizeMode="NoResize"
-        Background="Transparent"
-        Topmost="True"
-        Opacity="0">
-    <Border x:Name="Surface" Background="{DynamicResource MeterSurfaceBrush}" BorderBrush="{DynamicResource MeterBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="22,20,22,16">
+        Width="374" Height="434" WindowStyle="None" AllowsTransparency="True"
+        ShowInTaskbar="False" ResizeMode="NoResize" Background="Transparent"
+        FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI"
+        TextOptions.TextFormattingMode="Display" UseLayoutRounding="True"
+        Foreground="{DynamicResource MeterTextBrush}" Topmost="True" Opacity="0">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="MinWidth" Value="34"/>
+            <Setter Property="Height" Value="34"/>
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+            <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets"/>
+            <Setter Property="FontSize" Value="15"/>
+            <Setter Property="Foreground" Value="{DynamicResource MeterTextBrush}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Hit" Background="{DynamicResource ActionBrush}" CornerRadius="17" BorderThickness="1">
+                            <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Hit" Property="Background" Value="{DynamicResource MeterHoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Hit" Property="Opacity" Value="0.6"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Hit" Property="BorderBrush" Value="{DynamicResource MeterAccentBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Hit" Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Border x:Name="Surface" VerticalAlignment="Bottom" CornerRadius="23" BorderBrush="{DynamicResource MeterBorderBrush}" BorderThickness="1"
+            Background="{DynamicResource MeterSurfaceBrush}">
         <Grid>
             <Grid.RowDefinitions>
-                <RowDefinition Height="34" />
-                <RowDefinition Height="87" />
-                <RowDefinition Height="5" />
-                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="62"/>
             </Grid.RowDefinitions>
-
-            <Grid Grid.Row="0">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="34" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <Border Grid.Column="0" Width="32" Height="32" Background="{DynamicResource MeterIconSurfaceBrush}" CornerRadius="6">
-                    <Viewbox Width="18" Height="18">
-                        <Canvas Width="24" Height="24">
-                            <Path Data="M4,14 L4,12 C4,6.5 7.6,3 12,3 C16.4,3 20,6.5 20,12 L20,14 M4,13 L7,13 L7,20 L5,20 C4.4,20 4,19.6 4,19 Z M20,13 L17,13 L17,20 L19,20 C19.6,20 20,19.6 20,19 Z" Stroke="{DynamicResource MeterAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent" />
-                        </Canvas>
+            <Border x:Name="Header" Height="168">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Viewbox Grid.Column="1" x:Name="Artwork" Width="138" Margin="10,24,12,0" IsHitTestVisible="False">
+                        <Grid Width="126" Height="126">
+                            <Ellipse Fill="{DynamicResource ProductLight}" Margin="-14"/>
+                            <Rectangle Width="112" Height="118" RenderOptions.BitmapScalingMode="HighQuality">
+                                <Rectangle.Fill>
+                                    <ImageBrush ImageSource="/BarracudaMeter;component/UI/barracuda-x-2022.png" Viewbox="0,0.08,0.71,0.75" Stretch="Uniform"/>
+                                </Rectangle.Fill>
+                            </Rectangle>
+                        </Grid>
                     </Viewbox>
-                </Border>
-                <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="梭鱼 X" Foreground="{DynamicResource MeterTextBrush}" FontSize="14" FontWeight="SemiBold" />
-                    <StackPanel Orientation="Horizontal">
-                        <Ellipse x:Name="ConnectionDot" Width="6" Height="6" Fill="{DynamicResource MeterAccentBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
-                        <TextBlock x:Name="ConnectionText" Text="2.4G 在线" Foreground="{DynamicResource MeterMutedBrush}" FontSize="12" />
+                    <StackPanel Grid.ColumnSpan="2" VerticalAlignment="Center" Margin="25,2,116,0">
+                        <StackPanel Orientation="Horizontal" x:Name="TitleRow">
+                            <TextBlock Text="Barracuda X" FontSize="19" FontWeight="SemiBold" FontFamily="Segoe UI" VerticalAlignment="Center"/>
+                            <Border x:Name="Badge" Margin="11,0,0,0" Width="78" Height="24" CornerRadius="12"
+                                    Background="{DynamicResource ActionBrush}" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Viewbox Width="17" Height="17" Margin="0,0,5,0">
+                                        <Grid Width="24" Height="24">
+                                            <Canvas x:Name="WirelessIcon">
+                                                <Path Data="M2.5,8.4 Q12,0 21.5,8.4 M5.7,11.8 Q12,6.3 18.3,11.8 M9,15.2 Q12,12.6 15,15.2"
+                                                      Stroke="{DynamicResource MeterTextBrush}" StrokeThickness="2.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                                <Ellipse Canvas.Left="10.45" Canvas.Top="17.25" Width="3.1" Height="3.1" Fill="{DynamicResource MeterTextBrush}"/>
+                                            </Canvas>
+                                            <Path x:Name="PlugIcon" Data="M2,12h4 m10,0h6 M6,8h7 q3,0 3,3v2 q0,3 -3,3H6Z M9,8v8 M19,10.6v2.8"
+                                                  Stroke="{DynamicResource MeterTextBrush}" StrokeThickness="2" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                        </Grid>
+                                    </Viewbox>
+                                    <TextBlock x:Name="BadgeLabel" FontSize="12" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                        <StackPanel x:Name="Reading" Width="188" HorizontalAlignment="Left">
+                            <StackPanel x:Name="NumberRow" Orientation="Horizontal" Margin="-2,6,0,8">
+                                <TextBlock x:Name="PercentText" FontFamily="Segoe UI Variable Display, Segoe UI" FontWeight="Medium" FontSize="48"/>
+                                <TextBlock Text="%" FontSize="23" FontWeight="Medium" Margin="2,0,0,8" VerticalAlignment="Bottom"/>
+                                <Path x:Name="Bolt" Data="M10,1 Q11,0 10.8,1.6 L9,9 H14 Q15.5,9 14.6,10.3 L5.9,21 Q4.9,22 5.1,20.5 L7,13 H2 Q.5,13 1.4,11.7Z"
+                                      Fill="{DynamicResource MeterSuccessBrush}" Width="16" Height="22" Margin="12,5,0,0" VerticalAlignment="Center"/>
+                                <Grid x:Name="FullMark" Width="19" Height="19" Margin="12,5,0,0" VerticalAlignment="Center">
+                                    <Ellipse Stroke="{DynamicResource MeterSuccessBrush}" StrokeThickness="1.8"/>
+                                    <Path Data="M5.4,9.4 L8.3,12.3 L13.9,6.7" Stroke="{DynamicResource MeterSuccessBrush}"
+                                          StrokeLineJoin="Round" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                </Grid>
+                                <TextBlock x:Name="StatusText" Text="参考值" Margin="8,0,0,12" VerticalAlignment="Bottom" FontSize="12" Foreground="{DynamicResource MeterMutedBrush}"/>
+                            </StackPanel>
+                            <Grid x:Name="BatteryTrack" Height="6">
+                                <Border CornerRadius="3" Background="{DynamicResource MeterTrackBrush}"/>
+                                <Border x:Name="EnergyLevel" CornerRadius="3">
+                                    <Border.RenderTransform><ScaleTransform x:Name="FillScale"/></Border.RenderTransform>
+                                </Border>
+                            </Grid>
+                        </StackPanel>
+                        <StackPanel x:Name="Empty" Margin="0,12,0,0" Width="188" HorizontalAlignment="Left">
+                            <TextBlock x:Name="EmptyTitle" FontWeight="Medium" FontSize="17"/>
+                            <TextBlock TextWrapping="Wrap" x:Name="EmptyHint" Foreground="{DynamicResource MeterMutedBrush}" FontSize="13" Margin="0,5,0,0"/>
+                        </StackPanel>
                     </StackPanel>
-                </StackPanel>
-                <StackPanel x:Name="ChargingPanel" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="ϟ" Foreground="{DynamicResource MeterAccentBrush}" FontSize="18" Margin="0,0,4,0" />
-                    <TextBlock x:Name="ChargingText" Text="充电中" Foreground="{DynamicResource MeterAccentBrush}" FontSize="12" FontWeight="SemiBold" />
-                </StackPanel>
+                </Grid>
+            </Border>
+            <!-- 只露出从底栏上方滑入的部分。设置项始终按完整高度排列。 -->
+            <Grid x:Name="Reveal" Grid.Row="1" Height="0" ClipToBounds="True">
+                <ScrollViewer x:Name="SettingsPanel" Visibility="Collapsed" Focusable="False" VerticalAlignment="Top"
+                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <local:Preferences x:Name="Options"/>
+                </ScrollViewer>
             </Grid>
-
-            <StackPanel Grid.Row="1" Orientation="Horizontal" VerticalAlignment="Bottom">
-                <TextBlock x:Name="PercentText" Text="--" Foreground="{DynamicResource MeterTextBrush}" FontSize="54" FontWeight="SemiBold" LineHeight="68" FontFamily="Segoe UI Variable,Segoe UI" />
-                <TextBlock Text="%" Foreground="{DynamicResource MeterMutedBrush}" FontSize="15" VerticalAlignment="Bottom" Margin="8,0,0,8" />
-            </StackPanel>
-
-            <Grid Grid.Row="2" x:Name="EnergyTrack" Background="{DynamicResource MeterTrackBrush}" ClipToBounds="True">
-                <Border x:Name="EnergyLevel" Background="{DynamicResource MeterAccentBrush}" HorizontalAlignment="Left" Width="0" />
-                <Border x:Name="ChargeScan" Background="#E8FCE5" Width="18" HorizontalAlignment="Left" Opacity="0" />
-            </Grid>
-
-            <Grid Grid.Row="3" Margin="0,14,0,0">
-                <StackPanel VerticalAlignment="Top">
-                    <TextBlock x:Name="StatusText" Text="状态未知" Foreground="{DynamicResource MeterMutedBrush}" FontSize="12" FontWeight="SemiBold" />
-                    <TextBlock x:Name="UpdatedText" Text="等待设备" Foreground="{DynamicResource MeterMutedBrush}" FontSize="11" />
+            <Grid x:Name="Footer" Grid.Row="2" Margin="25,0,18,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="UpdatedText" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource MeterMutedBrush}"/>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="RefreshButton" ToolTip="立即刷新" AutomationProperties.Name="立即刷新" Click="RefreshButton_Click">
+                        <StackPanel Orientation="Horizontal" Margin="7,0">
+                            <TextBlock Text="&#xE72C;" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="RetryText" Text="重新检测" Margin="6,0,0,0" FontFamily="Microsoft YaHei UI" FontSize="12"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="SettingsButton" Margin="9,0,0,0" Content="&#xE713;" ToolTip="展开设置"
+                            AutomationProperties.Name="设置" Click="Settings_Click"/>
                 </StackPanel>
-                <Button x:Name="RefreshButton" Width="30" Height="30" HorizontalAlignment="Right" VerticalAlignment="Top" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource MeterMutedBrush}" ToolTip="刷新电量" Click="RefreshButton_Click">
-                    <TextBlock Text="↻" FontSize="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                </Button>
             </Grid>
         </Grid>
     </Border>

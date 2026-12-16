@@ -23,6 +23,16 @@
 
 该脚本会以 Release x86 构建程序，执行离线自检，并刷新 `release-portable-x86/` 与 `BarracudaMeter-portable-x86.zip`。这两项是生成物，已被 Git 忽略，不能直接作为源代码提交。
 
+## 界面与登录启动验证
+
+对构建的 EXE 传入 `--ui-test-output=<绝对路径>.png --settings-preview --light`
+可渲染浮窗与同名 `.settings.png`，检查 `.png.result`。把 `--light` 改成 `--dark`
+验证深色。可附加 `--offline-preview`（无接收器）、`--waiting-preview`（耳机离线）、
+`--missing-preview`（无读数）、`--full-preview`、`--low-preview` 或 `--avnera-preview` 中的一项。
+设置测试在 21 个展开进度点检查数字、进度条或未连接提示是否被设置区遮挡。
+另用临时文件夹验证当前用户快捷方式的创建、读取、路径变更、移除和同名文件保护。
+不会写入真实启动目录。系统单独禁用启动项时，即使快捷方式存在也可能不会随登录运行。
+
 ## 修改边界
 
 - 接收器型号或 HID/PA 帧格式变更：优先查看 `Devices/` 和 `Protocol/`，并补充 `Tests/SelfTests.cs` 覆盖。

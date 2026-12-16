@@ -33,6 +33,8 @@ namespace BarracudaXControl
         private ToolStripMenuItem connectionItem;
         private ToolStripMenuItem batteryItem;
         private ToolStripMenuItem chargingItem;
+        private ToolStripMenuItem exportSamplesItem;
+        private ToolStripMenuItem updateItem;
         private ToolStripMenuItem lowBatteryItem;
         private ToolStripMenuItem autoAudioSwitchItem;
         private readonly AutomaticAudioSwitcher automaticAudioSwitcher =
@@ -87,12 +89,12 @@ namespace BarracudaXControl
                 StatusFlyout testFlyout = null;
                 try
                 {
-                    ThemeHelper.Apply(Resources);
+                    bool? light = Array.IndexOf(e.Args, "--light") >= 0 ? true :
+                        Array.IndexOf(e.Args, "--dark") >= 0 ? (bool?)false : null;
+                    ThemeHelper.Apply(Resources, light);
                     testMonitor = new BatteryMonitorService();
                     testFlyout = new StatusFlyout(testMonitor);
-                    testFlyout.RenderTestImage(
-                        uiTestPath,
-                        new MeterState
+                    var preview = new MeterState
                         {
                             ReceiverConnected = true,
                             HeadsetConnected = true,
@@ -101,7 +103,45 @@ namespace BarracudaXControl
                             DisplayBatteryPercent = 88,
                             ChargingStatus = ChargingStatus.Charging,
                             LastSuccessfulUpdate = DateTime.Now
-                        });
+                        };
+                    // 仅离线 UI 渲染可选用 0536 的实测样本，不会进入正常设备刷新路径。
+                    if (Array.IndexOf(e.Args, "--avnera-preview") >= 0)
+                    {
+                        preview.IsAvnera = true;
+                        preview.RawBatteryPercent = preview.DisplayBatteryPercent = 50;
+                        preview.Millivolts = 3656;
+                        preview.ChargingStatus = ChargingStatus.NotCharging;
+                        if (Array.IndexOf(e.Args, "--plug-preview") >= 0)
+                        {
+                            preview.ChargingStatus = ChargingStatus.Charging;
+                            preview.RawBatteryPercent = 80;
+                            if (Array.IndexOf(e.Args, "--cold-preview") >= 0)
+                            {
+                                preview.BatteryAvailable = false;
+                                preview.DisplayBatteryPercent = -1;
+                            }
+                        }
+                    }
+                    if (Array.IndexOf(e.Args, "--offline-preview") >= 0) preview = new MeterState();
+                    if (Array.IndexOf(e.Args, "--waiting-preview") >= 0) preview = new MeterState { ReceiverConnected = true };
+                    if (Array.IndexOf(e.Args, "--missing-preview") >= 0)
+                        preview = new MeterState { ReceiverConnected = true, HeadsetConnected = true };
+                    if (Array.IndexOf(e.Args, "--normal-preview") >= 0)
+                        preview.ChargingStatus = ChargingStatus.NotCharging;
+                    if (Array.IndexOf(e.Args, "--full-preview") >= 0)
+                    {
+                        preview.SawCharging = true;
+                        preview.RawBatteryPercent = preview.DisplayBatteryPercent = 100;
+                        preview.ChargingStatus = ChargingStatus.NotCharging;
+                    }
+                    if (Array.IndexOf(e.Args, "--low-preview") >= 0)
+                    {
+                        preview.RawBatteryPercent = preview.DisplayBatteryPercent = 15;
+                        preview.ChargingStatus = ChargingStatus.NotCharging;
+                    }
+                    testFlyout.RenderTestImage(uiTestPath, preview);
+                    if (Array.IndexOf(e.Args, "--settings-preview") >= 0)
+                        SelfTests.TestPreferences(uiTestPath, testFlyout, preview);
                     // 输出一个确定的标记，便于无控制台的 WinExe 被脚本验证。
                     File.WriteAllText(
                         uiTestPath + ".result",
@@ -147,6 +187,11 @@ namespace BarracudaXControl
                 // 句柄，让 OnExit 不再调用 ReleaseMutex，否则正常重复启动也会崩溃。
                 singleInstanceMutex.Dispose();
                 singleInstanceMutex = null;
+                if (Array.IndexOf(e.Args, LoginStartup.Argument) >= 0)
+                {
+                    Shutdown();
+                    return;
+                }
                 try
                 {
                     using (EventWaitHandle existing = EventWaitHandle.OpenExisting(
@@ -173,6 +218,7 @@ namespace BarracudaXControl
             settings = MeterSettings.Load();
             monitor = new BatteryMonitorService();
             flyout = new StatusFlyout(monitor);
+            flyout.Options.ChangePreferences = ChangePreferences;
             BuildTrayMenu();
             // NotifyIcon 必须先拿到有效图标，再注册到通知区域。若先设置 Visible，
             // 某些 Windows 任务栏版本会忽略这次注册，但进程仍会正常留在后台。
@@ -195,6 +241,7 @@ namespace BarracudaXControl
             SystemEvents.UserPreferenceChanged += SystemEvents_UserPreferenceChanged;
             monitor.StateChanged += Monitor_StateChanged;
             monitor.Start();
+            ScheduleUpdateCheck();
 
             // 电量保持 30 秒刷新；音频切换只额外读取轻量连接状态，2.5 秒响应耳机开关机。
             // DispatcherTimer 的 Tick 在 WPF UI 线程执行，真正的 USB 查询会转到后台任务，
@@ -300,27 +347,37 @@ namespace BarracudaXControl
             connectionItem = new ToolStripMenuItem("梭鱼 X · 未连接") { Enabled = false };
             batteryItem = new ToolStripMenuItem("电量：--%") { Enabled = false };
             chargingItem = new ToolStripMenuItem("状态未知") { Enabled = false };
+            // 允许未连接设备时导出历史记录。
+            exportSamplesItem = new ToolStripMenuItem("导出 0536 读数…") { Available = false };
+            exportSamplesItem.Click += delegate
+            {
+                using (var dialog = new System.Windows.Forms.SaveFileDialog())
+                {
+                    dialog.FileName = "PID0536-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt";
+                    dialog.Filter = "文本文件 (*.txt)|*.txt";
+                    if (dialog.ShowDialog() != DialogResult.OK) return;
+                    try { monitor.SaveSamples(dialog.FileName); }
+                    catch (Exception ex)
+                    {
+                        System.Windows.Forms.MessageBox.Show("保存失败，请换个目录重试。\n" + ex.Message, "梭鱼 X");
+                    }
+                }
+            };
             ToolStripMenuItem refreshItem = new ToolStripMenuItem("立即刷新");
             refreshItem.Click += delegate { monitor.RequestRefresh(true); };
-            lowBatteryItem = new ToolStripMenuItem("低电量通知") { CheckOnClick = true, Checked = settings.LowBatteryNotificationsEnabled };
-            lowBatteryItem.CheckedChanged += delegate
+            lowBatteryItem = new ToolStripMenuItem("低电量通知");
+            lowBatteryItem.Click += delegate { ChangePreferences(!settings.LowBatteryNotificationsEnabled, settings.AutoSwitchAudioDevice, settings.AutoCheckUpdates); };
+            autoAudioSwitchItem = new ToolStripMenuItem("自动切换音频");
+            autoAudioSwitchItem.Click += delegate { ChangePreferences(settings.LowBatteryNotificationsEnabled, !settings.AutoSwitchAudioDevice, settings.AutoCheckUpdates); };
+            SyncPreferences();
+            var settingsItem = new ToolStripMenuItem("设置…");
+            settingsItem.Click += delegate
             {
-                settings.LowBatteryNotificationsEnabled = lowBatteryItem.Checked;
-                settings.Save();
-            };
-            autoAudioSwitchItem = new ToolStripMenuItem("自动切换音频")
-            {
-                CheckOnClick = true,
-                Checked = settings.AutoSwitchAudioDevice
-            };
-            autoAudioSwitchItem.CheckedChanged += delegate
-            {
-                settings.AutoSwitchAudioDevice = autoAudioSwitchItem.Checked;
-                settings.Save();
-
-                // 关闭开关时也必须执行一次状态机，让仍由本程序控制的三个音频角色
-                // 立即恢复到连接耳机前的设备，而不是等耳机真正断开。
-                PollAudioSwitchAsync();
+                var point = Cursor.Position;
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    if (!shuttingDown) flyout.Present(lastState, point, true);
+                }));
             };
             ToolStripMenuItem exitItem = new ToolStripMenuItem("退出");
             exitItem.Click += delegate { Shutdown(); };
@@ -329,10 +386,136 @@ namespace BarracudaXControl
             trayMenu.Items.Add(chargingItem);
             trayMenu.Items.Add(new ToolStripSeparator());
             trayMenu.Items.Add(refreshItem);
+            trayMenu.Items.Add(exportSamplesItem);
             trayMenu.Items.Add(lowBatteryItem);
             trayMenu.Items.Add(autoAudioSwitchItem);
+            trayMenu.Items.Add(settingsItem);
+            updateItem = new ToolStripMenuItem("检查更新…");
+            updateItem.Click += async delegate { await CheckUpdatesAsync(false); };
+            trayMenu.Items.Add(updateItem);
             trayMenu.Items.Add(new ToolStripSeparator());
             trayMenu.Items.Add(exitItem);
+        }
+
+        private async void ScheduleUpdateCheck()
+        {
+            await Task.Delay(TimeSpan.FromSeconds(15));
+            if (!shuttingDown && updateItem.Enabled &&
+                ReleaseChecker.BeginAutomaticCheck(settings, DateTime.Now))
+            {
+                if (settings.Save()) await CheckUpdatesAsync(true);
+            }
+        }
+
+        private async Task CheckUpdatesAsync(bool automatic)
+        {
+            if (shuttingDown || !updateItem.Enabled) return;
+            updateItem.Enabled = false;
+            updateItem.Text = "正在检查更新…";
+            try
+            {
+                string latest = await Task.Run(() => ReleaseChecker.Latest());
+                if (shuttingDown || updateItem.IsDisposed) return;
+                if (!ReleaseChecker.ShouldPrompt(settings, latest, automatic))
+                {
+                    if (!automatic)
+                        System.Windows.Forms.MessageBox.Show("当前版本  v" + ReleaseChecker.Current +
+                            "\n最新正式版  v" + latest + "\n\n暂无更新的正式版。", "梭鱼 X · 检查更新");
+                    return;
+                }
+                DialogResult choice = ShowReleasePrompt(latest);
+                if (shuttingDown) return;
+                if (choice == DialogResult.Ignore)
+                {
+                    settings.SkippedRelease = latest;
+                    if (!settings.Save())
+                        System.Windows.MessageBox.Show("未能保存跳过设置，下次启动时可能再次提醒。", "梭鱼 X");
+                }
+                else if (choice == DialogResult.OK)
+                {
+                    try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                        ReleaseChecker.DownloadPage) { UseShellExecute = true }); }
+                    catch (Exception)
+                    {
+                        System.Windows.Forms.MessageBox.Show("无法打开浏览器，请访问\n" + ReleaseChecker.DownloadPage, "梭鱼 X");
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                if (!automatic && !shuttingDown)
+                    System.Windows.Forms.MessageBox.Show("暂时无法从 GitHub 获取版本信息，请稍后再试。", "梭鱼 X · 检查更新");
+            }
+            finally
+            {
+                if (!shuttingDown && !updateItem.IsDisposed)
+                {
+                    updateItem.Enabled = true;
+                    updateItem.Text = "检查更新…";
+                }
+            }
+        }
+
+        internal static DialogResult ShowReleasePrompt(string latest)
+        {
+            using (var form = new Form())
+            using (var titleFont = new Font(System.Drawing.SystemFonts.MessageBoxFont.FontFamily, 14, System.Drawing.FontStyle.Bold))
+            {
+                form.Text = "梭鱼 X 电量助手";
+                form.Font = System.Drawing.SystemFonts.MessageBoxFont;
+                form.AutoScaleDimensions = new SizeF(96, 96);
+                form.AutoScaleMode = AutoScaleMode.Dpi;
+                form.FormBorderStyle = FormBorderStyle.FixedDialog;
+                form.MinimizeBox = form.MaximizeBox = false;
+                form.StartPosition = FormStartPosition.CenterScreen;
+                form.ClientSize = new System.Drawing.Size(390, 164);
+                form.Controls.Add(new Label { Left = 20, Top = 18, Width = 350, Height = 34,
+                    Font = titleFont, Text = "发现新版本  v" + latest });
+                form.Controls.Add(new Label { Left = 22, Top = 58, Width = 350, Height = 48,
+                    Text = "当前版本为 v" + ReleaseChecker.Current +
+                        "。选择“立即下载”将打开 GitHub 下载页，程序不会自动安装。" });
+                var later = new Button { Text = "稍后提醒", Left = 144, Top = 112,
+                    Width = 100, Height = 34, DialogResult = DialogResult.Cancel };
+                form.Controls.Add(later);
+                form.CancelButton = later;
+                form.Controls.Add(new Button { Text = "跳过此版本", Left = 18, Top = 112,
+                    Width = 110, Height = 34, DialogResult = DialogResult.Ignore });
+                form.Controls.Add(new Button { Text = "立即下载", Left = 254, Top = 112,
+                    Width = 116, Height = 34, DialogResult = DialogResult.OK });
+                return form.ShowDialog();
+            }
+        }
+
+        private void SyncPreferences()
+        {
+            lowBatteryItem.Checked = !lastState.IsAvnera && settings.LowBatteryNotificationsEnabled;
+            lowBatteryItem.Enabled = !lastState.IsAvnera;
+            autoAudioSwitchItem.Checked = settings.AutoSwitchAudioDevice;
+            flyout.Options.Sync(settings, lastState.IsAvnera);
+        }
+
+        private void ChangePreferences(bool lowBattery, bool audio, bool updates)
+        {
+            bool oldUpdates = settings.AutoCheckUpdates;
+            settings.AutoCheckUpdates = updates;
+            bool oldLow = settings.LowBatteryNotificationsEnabled;
+            bool oldAudio = settings.AutoSwitchAudioDevice;
+            if (lastState.IsAvnera) lowBattery = oldLow;
+            settings.LowBatteryNotificationsEnabled = lowBattery;
+            settings.AutoSwitchAudioDevice = audio;
+            bool saved = settings.Save();
+            if (!saved)
+            {
+                settings.AutoCheckUpdates = oldUpdates;
+                settings.LowBatteryNotificationsEnabled = oldLow;
+                settings.AutoSwitchAudioDevice = oldAudio;
+            }
+            SyncPreferences();
+            if (!saved)
+                System.Windows.MessageBox.Show("未能保存设置，已恢复原值。请检查文件写入权限。\n" +
+                    MeterSettings.SettingsPath, "梭鱼 X 电量助手");
+            else if (oldAudio != audio)
+                PollAudioSwitchAsync();
         }
 
         private void TrayIcon_MouseClick(object sender, MouseEventArgs e)
@@ -364,8 +547,8 @@ namespace BarracudaXControl
             }
 
             bool light = ThemeHelper.IsLightTheme();
-            trayMenu.BackColor = light ? System.Drawing.Color.FromArgb(248, 249, 248) : System.Drawing.Color.FromArgb(31, 34, 31);
-            trayMenu.ForeColor = light ? System.Drawing.Color.FromArgb(25, 30, 25) : System.Drawing.Color.FromArgb(240, 243, 240);
+            trayMenu.BackColor = light ? Color.FromArgb(249, 249, 249) : Color.FromArgb(43, 43, 43);
+            trayMenu.ForeColor = light ? Color.FromArgb(26, 26, 26) : Color.White;
             trayMenu.Font = new Font("Segoe UI", 9.0f, System.Drawing.FontStyle.Regular);
             foreach (ToolStripItem item in trayMenu.Items)
             {
@@ -408,11 +591,12 @@ namespace BarracudaXControl
             audioSwitchPollInProgress = true;
             try
             {
-                HeadsetLinkSnapshot link = await Task.Run(
-                    delegate { return monitor.ReadConnectionStatus(); });
+                HeadsetLinkSnapshot link = settings.AutoSwitchAudioDevice
+                    ? await Task.Run(delegate { return monitor.ReadConnectionStatus(); })
+                    : new HeadsetLinkSnapshot();
                 // 超时或未知状态不是断线证据，不应来回恢复/接管声音输出；
                 // 退出后的异步结果也不能再次更改用户默认播放设备。
-                if (shuttingDown || (link.ReceiverConnected && !link.ConnectionStatusKnown))
+                if (shuttingDown || (settings.AutoSwitchAudioDevice && link.ReceiverConnected && !link.ConnectionStatusKnown))
                 {
                     return;
                 }
@@ -465,7 +649,9 @@ namespace BarracudaXControl
 
         private void ApplyState(MeterState state)
         {
+            bool deviceChanged = lastState.IsAvnera != state.IsAvnera;
             lastState = state;
+            if (deviceChanged && !shuttingDown) SyncPreferences();
             if (trayIcon != null)
             {
                 Icon oldIcon = trayIcon.Icon;
@@ -474,7 +660,7 @@ namespace BarracudaXControl
                 {
                     oldIcon.Dispose();
                 }
-                trayIcon.Text = BuildTooltip(state);
+                trayIcon.Text = monitor.LogWriteFailed ? "0536 自动保存失败，正在重试，请及时导出" : BuildTooltip(state);
             }
 
             if (connectionItem != null)
@@ -483,7 +669,11 @@ namespace BarracudaXControl
                     ? "梭鱼 X · 2.4G 在线"
                     : state.ReceiverConnected ? "梭鱼 X · 接收器已识别" : "梭鱼 X · 未连接";
                 batteryItem.Text = state.BatteryAvailable ? "电量：" + state.DisplayBatteryPercent + "%" : "电量：--%";
-                chargingItem.Text = state.ChargingStatus == ChargingStatus.Charging ? "正在充电" : state.ChargingStatus == ChargingStatus.NotCharging ? "未充电" : "状态未知";
+                chargingItem.Text = state.ChargeLabel;
+                exportSamplesItem.Available = state.IsAvnera || monitor.HasSamples;
+                exportSamplesItem.Text = monitor.LogWriteFailed ? "自动保存失败，请导出 0536 读数…" : "导出 0536 读数…";
+                if (state.IsAvnera && state.HasReading)
+                    batteryItem.Text = state.LevelLabel + "：" + state.DisplayBatteryPercent + "%";
             }
 
             if (flyout != null && flyout.IsVisible)
@@ -509,7 +699,7 @@ namespace BarracudaXControl
             string message;
             if (kind == MeterNotificationKind.LowBattery)
             {
-                message = "电量低于 20%，请及时充电。";
+                message = "电量已降至 20% 或更低，请及时充电。";
             }
             else if (kind == MeterNotificationKind.ChargingStarted)
             {
@@ -528,7 +718,9 @@ namespace BarracudaXControl
                 ? "2.4G 在线"
                 : state.ReceiverConnected ? "接收器已识别" : "未连接";
             string battery = state.BatteryAvailable ? state.DisplayBatteryPercent + "%" : "--%";
-            string charging = state.ChargingStatus == ChargingStatus.Charging ? "正在充电" : state.ChargingStatus == ChargingStatus.NotCharging ? "未充电" : "状态未知";
+            if (state.IsAvnera && state.BatteryAvailable)
+                battery = state.LevelLabel + " " + battery;
+            string charging = state.ChargeLabel;
             return "梭鱼 X | " + connection + " | " + battery + " | " + charging;
         }
 

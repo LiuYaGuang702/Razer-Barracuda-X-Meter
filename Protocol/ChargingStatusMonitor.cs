@@ -4,8 +4,7 @@
  *       FF00 HID 输入报告，并通过已验证的 PA 只读查询获取真实电量百分比。
  *
  * 设计边界：
- *   1. 常驻线程只读输入；电量刷新时仅发送 Remote Mode 和 class 0x03/register 0x21
- *      查询，不发送 class 0x04、Feature 报告、固件、配对或设置命令。
+ *   1. 常驻线程只读输入。0536 使用独立的 Feature FF 读取，其他设备保留 PA 查询。
  *   2. 只接受本机实际捕获过的报告结构：报告 ID 01，偏移 13..15 为 2A 02 01，
  *      偏移 16 只能是 00（未充电）或 01（正在充电）。
  *   3. 没有收到可验证帧、设备拔出或读取失败时，状态为 Unknown；绝不把“没有数据”
@@ -160,12 +159,21 @@ namespace BarracudaXControl
         /// <summary>按连接探测选中的 PID 查询，避免多个接收器插入时读取到另一台设备。</summary>
         internal bool TryReadBatteryPercent(ushort productId, out int batteryPercent)
         {
+            byte[] ignored;
+            return TryReadBattery(productId, out batteryPercent, out ignored);
+        }
+
+        // 同一次读取同时返回原始电量字段和电压，防止刷新时拿到不同时间的两个样本。
+        internal bool TryReadBattery(ushort productId, out int batteryPercent, out byte[] avneraFrame)
+        {
             int value = -1;
+            byte[] frame = null;
             bool success = RunExclusiveQuery(delegate
             {
-                return TryReadBatteryPercentCore(productId, out value);
+                return TryReadBatteryPercentCore(productId, out value, out frame);
             });
             batteryPercent = value;
+            avneraFrame = frame;
             return success;
         }
 
@@ -214,6 +222,8 @@ namespace BarracudaXControl
         {
             headsetConnected = false;
             HidDeviceInfo device = FindTargetCollection(productId);
+            if (device != null && productId == AvneraProtocol.ProductId)
+                return AvneraProtocol.TryLink(AvneraProtocol.Read(device.DevicePath, false), out headsetConnected);
             if (device == null || device.OutputReportByteLength < HidPacketLength)
             {
                 return false;
@@ -268,7 +278,7 @@ namespace BarracudaXControl
             lines.AppendLine("TIMESTAMP_LOCAL=" + DateTime.Now.ToString("O"));
             lines.AppendLine("VENDOR_ID=1532");
             lines.AppendLine("TARGET_USAGE_PAGE=FF00");
-            lines.AppendLine("READ_ONLY_SCOPE=Remote Mode and register reads only");
+            lines.AppendLine("READ_ONLY_SCOPE=Avnera Feature reads or PA remote mode and register reads");
 
             HidDeviceInfo device = FindTargetCollection();
             if (device == null)
@@ -285,6 +295,26 @@ namespace BarracudaXControl
             lines.AppendLine("USAGE_PAGE=" + device.UsagePage.ToString("X4"));
             lines.AppendLine("INPUT_REPORT_LENGTH=" + device.InputReportByteLength);
             lines.AppendLine("OUTPUT_REPORT_LENGTH=" + device.OutputReportByteLength);
+            lines.AppendLine("EXTENDED_0536_PROBE=" + (device.ProductId == 0x0536));
+
+            // 诊断也走实机验证过的 FF 通道，不再向 0536 试发两套 PA 帧。
+            if (device.ProductId == AvneraProtocol.ProductId)
+            {
+                bool connected;
+                bool known = AvneraProtocol.TryLink(AvneraProtocol.Read(device.DevicePath, false, lines), out connected);
+                lines.AppendLine("AVNERA_LINK=" + (known ? connected.ToString() : "UNKNOWN"));
+                int level, mv;
+                bool valid = AvneraProtocol.TryBattery(AvneraProtocol.Read(device.DevicePath, true, lines), out level, out mv);
+                lines.AppendLine("AVNERA_BATTERY_FRAME=" + valid);
+                if (valid)
+                {
+                    lines.AppendLine("BYTE14_RAW=" + level);
+                    lines.AppendLine("VOLTAGE_MV=" + mv);
+                }
+                lines.AppendLine("PROTOCOL_TEST=PASS");
+                File.WriteAllText(outputPath, lines.ToString(), Encoding.UTF8);
+                return;
+            }
 
             using (SafeFileHandle handle = OpenReadWriteHandle(device.DevicePath, true))
             {
@@ -322,25 +352,31 @@ namespace BarracudaXControl
                         return TryRead0550Register(handle, registerId, out value, trace);
                     });
 
-                // 查询完成后继续被动读取几秒，记录设备主动上报的充电/连接帧。
-                DateTime deadline = DateTime.UtcNow.AddSeconds(5);
-                int passiveIndex = 0;
-                while (DateTime.UtcNow < deadline && passiveIndex < 40)
-                {
-                    byte[] response = ReadQueryPacket(handle, 250);
-                    if (response == null)
-                    {
-                        continue;
-                    }
-
-                    passiveIndex++;
-                    trace("PASSIVE_" + passiveIndex.ToString("D2"), response);
-                }
-                lines.AppendLine("PASSIVE_REPORT_COUNT=" + passiveIndex);
+                CaptureDiagnosticReports(lines, handle, trace, "PASSIVE", 5000, 40);
             }
 
             lines.AppendLine("PROTOCOL_TEST=PASS");
             File.WriteAllText(outputPath, lines.ToString(), Encoding.UTF8);
+        }
+
+
+        /// <summary>在指定阶段监听设备主动帧，并记录完整报告供后续分析。</summary>
+        private static void CaptureDiagnosticReports(StringBuilder lines, SafeFileHandle handle,
+            Action<string, byte[]> trace, string phase, int durationMilliseconds, int maxReports)
+        {
+            DateTime deadline = DateTime.UtcNow.AddMilliseconds(durationMilliseconds);
+            int count = 0;
+            while (DateTime.UtcNow < deadline && count < maxReports)
+            {
+                byte[] response = ReadQueryPacket(handle, 250);
+                if (response == null)
+                {
+                    continue;
+                }
+                count++;
+                trace(phase + "_" + count.ToString("D2"), response);
+            }
+            lines.AppendLine(phase + "_REPORT_COUNT=" + count);
         }
 
         /// <summary>执行一种候选布局的三个只读寄存器探测，并记录成功值或错误。</summary>
@@ -348,24 +384,28 @@ namespace BarracudaXControl
             StringBuilder lines,
             SafeFileHandle handle,
             string layoutName,
-            RegisterReader readRegister)
+            RegisterReader readRegister,
+            int repeatCount = 1)
         {
             lines.AppendLine("LAYOUT_" + layoutName + "_START=True");
-            foreach (byte registerId in new[] { ConnectionRegister, BatteryRegister, ChargingRegister })
+            for (int round = 1; round <= repeatCount; round++)
             {
-                try
+                foreach (byte registerId in new[] { ConnectionRegister, BatteryRegister, ChargingRegister })
                 {
-                    byte value;
-                    bool success = readRegister(registerId, out value);
-                    lines.AppendLine(
-                        "LAYOUT_" + layoutName + "_REG_" + registerId.ToString("X2") +
-                        "=" + (success ? "SUCCESS:" + value.ToString("X2") : "NO_MATCH"));
-                }
-                catch (Exception ex)
-                {
-                    lines.AppendLine(
-                        "LAYOUT_" + layoutName + "_REG_" + registerId.ToString("X2") +
-                        "=ERROR:" + ex.GetType().Name + ":" + ex.Message);
+                    try
+                    {
+                        byte value;
+                        bool success = readRegister(registerId, out value);
+                        lines.AppendLine(
+                            "LAYOUT_" + layoutName + "_ROUND_" + round + "_REG_" + registerId.ToString("X2") +
+                            "=" + (success ? "SUCCESS:" + value.ToString("X2") : "NO_MATCH"));
+                    }
+                    catch (Exception ex)
+                    {
+                        lines.AppendLine(
+                            "LAYOUT_" + layoutName + "_ROUND_" + round + "_REG_" + registerId.ToString("X2") +
+                            "=ERROR:" + ex.GetType().Name + ":" + ex.Message);
+                    }
                 }
             }
             lines.AppendLine("LAYOUT_" + layoutName + "_END=True");
@@ -578,7 +618,7 @@ namespace BarracudaXControl
                 try
                 {
                     HidDeviceInfo device = FindTargetCollection();
-                    if (device == null)
+                    if (device == null || device.ProductId == AvneraProtocol.ProductId)
                     {
                         SetUnknownUnlessPaused();
                         stopSignal.WaitOne(DeviceRetryMilliseconds);
@@ -693,11 +733,18 @@ namespace BarracudaXControl
         /// <summary>
         /// 找到目标接口后按有效响应选择协议，不能仅根据 PID 固定电量分支。
         /// </summary>
-        private bool TryReadBatteryPercentCore(ushort productId, out int batteryPercent)
+        private bool TryReadBatteryPercentCore(ushort productId, out int batteryPercent, out byte[] avneraFrame)
         {
             batteryPercent = -1;
+            avneraFrame = null;
             HidDeviceInfo device = FindTargetCollection(
                 productId == 0 ? (ushort?)null : productId);
+            if (device != null && device.ProductId == AvneraProtocol.ProductId)
+            {
+                avneraFrame = AvneraProtocol.Read(device.DevicePath, true);
+                int mv;
+                return AvneraProtocol.TryBattery(avneraFrame, out batteryPercent, out mv);
+            }
             if (device == null || device.OutputReportByteLength < HidPacketLength)
             {
                 return false;
@@ -1461,6 +1508,8 @@ namespace BarracudaXControl
                             description.ProductId != 0 &&
                             (!requestedProductId.HasValue || description.ProductId == requestedProductId.Value) &&
                             description.UsagePage == TargetUsagePage &&
+                            (description.ProductId != AvneraProtocol.ProductId ||
+                                (description.Usage == 1 && description.FeatureReportByteLength == 64)) &&
                             description.InputReportByteLength >= ChargingFieldOffset + 4)
                         {
                             return description;
@@ -1485,7 +1534,9 @@ namespace BarracudaXControl
         /// </summary>
         private static HidDeviceInfo DescribeReadOnly(string path)
         {
-            SafeFileHandle handle = OpenReadOnlyHandle(path, false);
+            // 枚举只需要属性访问，和实测采集器一致。后续 PA 输入另开读句柄。
+            SafeFileHandle handle = CreateFile(path, AvneraProtocol.IsReceiverPath(path) ? 0 : GenericRead, FileShareRead | FileShareWrite,
+                IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
             if (handle == null || handle.IsInvalid)
             {
                 return null;
@@ -1522,6 +1573,8 @@ namespace BarracudaXControl
                         VendorId = attributes.VendorId,
                         ProductId = attributes.ProductId,
                         UsagePage = capabilities.UsagePage,
+                        Usage = capabilities.Usage,
+                        FeatureReportByteLength = capabilities.FeatureReportByteLength,
                         InputReportByteLength = capabilities.InputReportByteLength,
                         OutputReportByteLength = capabilities.OutputReportByteLength
                     };
@@ -1619,6 +1672,8 @@ namespace BarracudaXControl
             public ushort VendorId;
             public ushort ProductId;
             public ushort UsagePage;
+            public ushort Usage;
+            public ushort FeatureReportByteLength;
             public ushort InputReportByteLength;
             public ushort OutputReportByteLength;
         }
