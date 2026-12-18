@@ -741,9 +741,16 @@ namespace BarracudaXControl
                 productId == 0 ? (ushort?)null : productId);
             if (device != null && device.ProductId == AvneraProtocol.ProductId)
             {
-                avneraFrame = AvneraProtocol.Read(device.DevicePath, true);
+                byte[] unexpected;
+                avneraFrame = AvneraProtocol.Read(device.DevicePath, true, out unexpected);
                 int mv;
-                return AvneraProtocol.TryBattery(avneraFrame, out batteryPercent, out mv);
+                if (AvneraProtocol.TryBattery(avneraFrame, out batteryPercent, out mv))
+                {
+                    return true;
+                }
+                avneraFrame = unexpected;
+                batteryPercent = -1;
+                return false;
             }
             if (device == null || device.OutputReportByteLength < HidPacketLength)
             {

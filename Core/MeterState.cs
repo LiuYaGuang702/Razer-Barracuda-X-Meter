@@ -11,13 +11,17 @@ namespace BarracudaXControl
         public bool IsAvnera;
         public DateTime? Avnera80SinceUtc;
         public bool AvneraSettling;
+        public bool AvneraUnknownState
+        {
+            get { return IsAvnera && HeadsetConnected && RawBatteryPercent >= 0 && ChargingStatus == ChargingStatus.Unknown; }
+        }
         public bool AvneraHolding
         {
-            get { return IsAvnera && (ChargingStatus == ChargingStatus.Charging || AvneraSettling); }
+            get { return IsAvnera && (ChargingStatus == ChargingStatus.Charging || AvneraSettling || AvneraUnknownState); }
         }
         public string LevelLabel
         {
-            get { return !AvneraHolding ? "设备档位" : AvneraSettling ? "上次读数" : "充电前"; }
+            get { return !AvneraHolding ? "设备档位" : (AvneraSettling || AvneraUnknownState) ? "上次读数" : "充电前"; }
         }
         public int Millivolts;
         public int RawBatteryPercent = -1;
@@ -41,7 +45,8 @@ namespace BarracudaXControl
 
         public string MissingHint
         {
-            get { return AvneraHolding ? (AvneraSettling ? "正在确认设备返回的档位" : "充电期间暂无可靠读数") :
+            get { return AvneraHolding ? (AvneraSettling ? "正在确认设备返回的档位" :
+                    AvneraUnknownState ? "设备状态未识别，暂不采用当前读数" : "充电期间暂无可靠读数") :
                 !ReceiverConnected ? "请插入耳机的 USB 接收器" :
                 !HeadsetConnected ? "请将耳机切到 2.4G 模式" : "耳机在线，稍后将自动重试"; }
         }

@@ -195,15 +195,21 @@ namespace BarracudaXControl
                     lock (stateLock)
                     {
                         state.ReceiverConnected = true;
-                        state.ChargingStatus = avnera ? ChargingStatus.Unknown : chargingMonitor.CurrentStatus;
+                        if (!avnera)
+                        {
+                            state.ChargingStatus = chargingMonitor.CurrentStatus;
+                        }
                         if (!batteryRead && !link.HeadsetConnected) state.SawCharging = false;
-                        else if (state.ChargingStatus == ChargingStatus.Charging) state.SawCharging = true;
+                        else if (!avnera && state.ChargingStatus == ChargingStatus.Charging) state.SawCharging = true;
                         state.Millivolts = mv;
                         if (avnera)
                         {
-                            samples.Add(DateTime.Now, (batteryRead
+                            string entry = batteryRead
                                 ? mv + " | " + rawPercent + " | " + BitConverter.ToString(frame, 0, 15)
-                                : "NO_VALID_FRAME"));
+                                : (frame != null && frame.Length >= 16 && !AvneraProtocol.IsIdleReply(frame)
+                                    ? "UNEXPECTED_FRAME | " + BitConverter.ToString(frame, 0, 16)
+                                    : "NO_VALID_FRAME");
+                            samples.Add(DateTime.Now, entry);
                         }
 
                         if (batteryRead)
@@ -225,16 +231,18 @@ namespace BarracudaXControl
                         {
                             // 连接探测已经确认接收器和耳机在线；SOC 查询失败只代表
                             // 当前电量不可用，不能把已在线的耳机误报成断开。
+                            // 0536 与其他型号同样容忍偶发丢帧，避免充电期间偶发 1 次空闲帧永久抹掉充电前档位。
                             state.HeadsetConnected = link.HeadsetConnected;
-                            state.Avnera80SinceUtc = null;
-                            state.AvneraSettling = false;
                             state.ConsecutiveFailures++;
-                            if (avnera || !link.HeadsetConnected ||
+                            if (!link.HeadsetConnected ||
                                 state.ConsecutiveFailures >= FailuresBeforeUnavailable)
                             {
+                                state.Avnera80SinceUtc = null;
+                                state.AvneraSettling = false;
                                 state.BatteryAvailable = false;
                                 state.RawBatteryPercent = -1;
                                 state.DisplayBatteryPercent = -1;
+                                if (avnera) state.ChargingStatus = ChargingStatus.Unknown;
                             }
                         }
                     }
@@ -249,7 +257,7 @@ namespace BarracudaXControl
                 lock (stateLock)
                 {
                     state.ConsecutiveFailures++;
-                    if (state.IsAvnera || state.ConsecutiveFailures >= FailuresBeforeUnavailable)
+                    if (state.ConsecutiveFailures >= FailuresBeforeUnavailable)
                     {
                         state.Millivolts = 0;
                         state.Avnera80SinceUtc = null;

@@ -110,7 +110,9 @@ namespace BarracudaXControl
         {
             int percent = state.BatteryAvailable ? state.DisplayBatteryPercent : -1;
             bool charging = state.ChargingStatus == ChargingStatus.Charging;
-            bool low = !state.IsAvnera && percent >= 0 && percent <= 20;
+            bool low = percent >= 0 && (state.IsAvnera
+                ? (!state.AvneraHolding && percent <= 30)
+                : percent <= 20);
             using (Bitmap bitmap = Render(percent, charging, low, ThemeHelper.IsLightTheme(true),
                 Math.Max(16, System.Windows.Forms.SystemInformation.SmallIconSize.Width)))
             {

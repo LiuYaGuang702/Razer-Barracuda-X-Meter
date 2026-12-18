@@ -820,15 +820,49 @@ namespace BarracudaXControl
                 Assert(!cold.HasReading && cold.AvneraSettling, "拔线残留不能立即显示");
                 AvneraProtocol.ApplyReading(cold, frame, now.AddSeconds(90));
                 Assert(cold.HasReading && cold.DisplayBatteryPercent == 80 && !cold.AvneraHolding, "稳定的原生档位应恢复");
-                frame[11] = 0x77; frame[14] = 100;
+                frame[11] = 0x03; frame[14] = 10;
                 AvneraProtocol.ApplyReading(cold, frame, now);
-                Assert(cold.ChargingStatus == ChargingStatus.Unknown && !cold.IsFull, "未知状态不得误报满电");
+                Assert(cold.ChargingStatus == ChargingStatus.NotCharging && !cold.AvneraHolding &&
+                    cold.DisplayBatteryPercent == 10, "03 05 03 极低电档位应正常识别为未充电");
+                frame[9] = 5; frame[10] = 3; frame[11] = 9; frame[14] = 80;
+                AvneraProtocol.ApplyReading(cold, frame, now);
+                Assert(cold.ChargingStatus == ChargingStatus.Charging && cold.AvneraHolding &&
+                    cold.DisplayBatteryPercent == 10, "同家族 05 03 09 充电码应识别为充电并保留充电前档位");
+                frame[9] = 6; frame[10] = 5; frame[11] = 6; frame[14] = 100;
+                AvneraProtocol.ApplyReading(cold, frame, now);
+                Assert(cold.ChargingStatus == ChargingStatus.Unknown && !cold.IsFull &&
+                    cold.AvneraUnknownState && cold.DisplayBatteryPercent == 10,
+                    "未实测确认的 06 05 06 不得误报满电或覆写档位");
+                frame[9] = 3; frame[10] = 5; frame[11] = 0x77; frame[14] = 100;
+                AvneraProtocol.ApplyReading(cold, frame, now);
+                Assert(cold.ChargingStatus == ChargingStatus.Unknown && !cold.IsFull &&
+                    cold.AvneraUnknownState && cold.AvneraHolding &&
+                    cold.DisplayBatteryPercent == 10 && cold.LevelLabel == "上次读数",
+                    "未知状态不得误报满电或覆写上次档位");
+                var coldUnknown = new MeterState { IsAvnera = true, HeadsetConnected = true };
+                AvneraProtocol.ApplyReading(coldUnknown, frame, now);
+                Assert(!coldUnknown.HasReading && coldUnknown.AvneraUnknownState &&
+                    coldUnknown.MissingTitle == "等待电量更新",
+                    "无历史读数遇未知状态应保持等待更新");
+                // 充电中偶发 1~2 次空闲帧不得抹掉充电状态与充电前档位；连续第 3 次失败后才清空。
                 frame[1] = 1;
-                Assert(!RefreshForTest(service).BatteryAvailable, "FF 01 不得保留之前的电量");
-                frame[1] = 15;
+                MeterState transient1 = RefreshForTest(service);
+                MeterState transient2 = RefreshForTest(service);
+                Assert(transient1.BatteryAvailable && transient1.DisplayBatteryPercent == 40 &&
+                    transient1.ChargingStatus == ChargingStatus.Charging &&
+                    transient2.BatteryAvailable && transient2.DisplayBatteryPercent == 40 &&
+                    transient2.ChargingStatus == ChargingStatus.Charging,
+                    "偶发空闲帧不得抹掉充电前档位");
+                // 第 3 次返回非常规非空闲帧（如 byte14=0xFF），应清空显示并将原始 16 字节写入日志。
+                frame = new byte[64];
+                new byte[] { 0xFF, 0x0F, 5, 0xFE, 0x12, 4, 0x1F, 8, 5, 5, 3, 6, 0x10, 0x68, 0xFF, 0 }.CopyTo(frame, 0);
+                MeterState failed3 = RefreshForTest(service);
+                Assert(!failed3.BatteryAvailable && failed3.ChargingStatus == ChargingStatus.Unknown &&
+                    service.ExportSamples().Contains("UNEXPECTED_FRAME | FF-0F-05-FE-12-04-1F-08-05-05-03-06-10-68-FF-00"),
+                    "连续三次失败未清空或未记录非常规原始帧");
                 link[11] = 3;
                 MeterState offline = RefreshForTest(service);
-                Assert(!offline.HeadsetConnected && !offline.BatteryAvailable && calls == 4, "0536 离线不能再查电量");
+                Assert(!offline.HeadsetConnected && !offline.BatteryAvailable && calls == 6, "0536 离线不能再查电量");
             }
             frame[14] = 101;
             Assert(!AvneraProtocol.TryBattery(frame, out level, out mv), "百分比上限失效");

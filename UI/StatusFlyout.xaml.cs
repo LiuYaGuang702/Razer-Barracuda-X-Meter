@@ -95,12 +95,17 @@ namespace BarracudaXControl
             bool charging = state.HeadsetConnected && state.ChargingStatus == ChargingStatus.Charging && !full;
             Badge.Visibility = state.HeadsetConnected ? Visibility.Visible : Visibility.Collapsed;
             BadgeLabel.Text = charging || full ? state.ChargeLabel : "2.4G";
-            Badge.ToolTip = "2.4G · " + state.ChargeLabel;
+            Badge.ToolTip = state.IsAvnera && state.Millivolts > 0
+                ? "2.4G · " + state.ChargeLabel + " · " + state.Millivolts + " mV"
+                : "2.4G · " + state.ChargeLabel;
             WirelessIcon.Visibility = charging || full ? Visibility.Collapsed : Visibility.Visible;
             PlugIcon.Visibility = charging || full ? Visibility.Visible : Visibility.Collapsed;
             PercentText.Text = available ? state.DisplayBatteryPercent.ToString() : "";
             FillScale.ScaleX = available ? state.DisplayBatteryPercent / 100.0 : 0;
-            bool low = available && !state.IsAvnera && state.DisplayBatteryPercent <= 20;
+            // 0536 说明书红灯低电为 30% 档位，未充电且非暂留状态时标红提示。
+            bool low = available && (state.IsAvnera
+                ? (!state.AvneraHolding && state.DisplayBatteryPercent <= 30)
+                : state.DisplayBatteryPercent <= 20);
             string accent = charging ? "MeterSuccessBrush" : low ? "MeterWarningBrush" : "MeterAccentBrush";
             EnergyLevel.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, accent);
             Bolt.Visibility = available && charging ? Visibility.Visible : Visibility.Collapsed;
@@ -110,6 +115,7 @@ namespace BarracudaXControl
             StatusText.Text = state.IsAvnera ? state.LevelLabel : "";
             UpdatedText.Text = !available ? "" : state.IsRefreshing ? "正在刷新…" :
                 state.AvneraSettling ? "正在确认电量档位" :
+                state.AvneraUnknownState ? "状态未识别，保留上次档位" :
                 state.AvneraHolding ? "显示充电前的档位" :
                 state.LastSuccessfulUpdate == default(DateTime) ? "" :
                 "更新于 " + state.LastSuccessfulUpdate.ToString("HH:mm");
